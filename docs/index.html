@@ -616,10 +616,10 @@ body.awaiting-list :is(.lifetime,.side-nav button,.widget-trigger) {display:none
 </head>
 <body>
 <nav class="side-nav" aria-label="Dashboard sections">
-<strong>ϟ&nbsp; Charge Log</strong>
-<a href="#dashboard" aria-current="location"><span aria-hidden="true">▦</span> Dashboard</a>
-<a href="#claims" id="claimLink"><span aria-hidden="true">✓</span> Work claims</a>
-<a href="#charges"><span aria-hidden="true">≡</span> Charge history</a>
+<strong><span style="display:flex;align-items:center;gap:7px;white-space:nowrap"><span aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:block"><rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor" stroke="none"/><path d="M13.5 4 6 13h5l-.5 7L18 10h-5z" fill="var(--bg)" stroke="none"/></svg></span>Charge Log</span></strong>
+<a href="#dashboard" aria-current="location"><span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:block"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/></svg></span> Dashboard</a>
+<a href="#claims" id="claimLink"><span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2z M9 12l2 2 4-4"/></svg></span> Work claims</a>
+<a href="#charges"><span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:block"><path d="M3 5v5h5 M3.4 10a9 9 0 1 1 1.7 8 M12 7v5l3 2"/></svg></span> Charge history</a>
 <aside class="lifetime"><b>Lifetime totals</b><p id="subline"></p></aside>
 <button type="button" onclick="document.getElementById('settingsBtn').click()"><span aria-hidden="true">⚙</span> Settings</button>
 </nav>
