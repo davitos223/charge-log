@@ -135,7 +135,12 @@ try {
   writeFileSync(backup, JSON.stringify({ app: "charge-log", version: 1, settings: d0.settings, charges: d0.charges }));
   writeFileSync(extra, JSON.stringify({ app: "charge-log", version: 1, settings: d0.settings, charges: [...d0.charges,
     { id: "extra1", date: "2026-11-02", type: "home", car: "hatch", kwh: 10, cost: 1.7, odo: null }, { id: "extra2", date: "2026-11-03", type: "home", car: "suv", kwh: 12, cost: 2.04, odo: null }] }));
-  const load = async f => { await page.eval(`document.querySelector("#settingsBtn").click();`); await page.setFiles("#importFile", [f]); await page.sleep(400); return page.eval(`return { n: JSON.parse(localStorage.getItem("chargelog.v1")).charges.length, toast: document.querySelector("#toast").textContent };`); };
+  const load = async f => { await page.eval(`document.querySelector("#settingsBtn").click();`); await page.setFiles("#importFile", [f]); await page.sleep(400);
+    await page.eval(`const root=document.querySelector('#restoreHost').shadowRoot;
+      const go=root.getElementById('go');if(!go)throw Error(root.textContent.slice(-300));
+      if(!go.disabled){go.click();root.getElementById('confirm').click();}`);
+    await page.sleep(350);
+    return page.eval(`document.querySelector('#restoreHost').shadowRoot.getElementById('exit').click();return { n: JSON.parse(localStorage.getItem("chargelog.v1")).charges.length, toast: document.querySelector("#toast").textContent };`); };
   await page.goto(URL0 + "?seed");
   let b1 = await load(backup); ok(b1.n === d0.charges.length, "loading a backup of the same charges adds nothing", `${b1.n} charges, "${b1.toast}"`);
   b1 = await load(backup); ok(b1.n === d0.charges.length, "loading it a second time still adds nothing", `${b1.n}`);

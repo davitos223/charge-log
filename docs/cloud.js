@@ -39,6 +39,51 @@ if (cfg) {
         const b = F.onSnapshot(settingsDoc(), s => onSettings(s.exists() ? s.data() : {}), onError);
         return () => { a(); b(); };
       },
+      // Bind a restore to the currently verified account and shared list.
+      async restoreSession() {
+        const uid = auth.currentUser?.uid, target = owner, seq = authSeq;
+        const check = () => {
+          if (!target || !uid || seq !== authSeq || auth.currentUser?.uid !== uid || owner !== target)
+            throw Error("Account changed. Reopen the backup.");
+        };
+        check();
+        const link = F.doc(fs, "users", uid, "meta", "link"), settings = settingsDoc(), col = chargesCol();
+        function linked(s) {
+          check();
+          if ((s.data()?.owner || uid) !== target) throw Error("Shared list changed. Reopen the app.");
+        }
+        async function read() {
+          check();
+          await F.waitForPendingWrites(fs);
+          linked(await F.getDocFromServer(link));
+          const [all, prefs] = await Promise.all([F.getDocsFromServer(col), F.getDocFromServer(settings)]);
+          check();
+          if (all.metadata.hasPendingWrites || prefs.metadata.hasPendingWrites) throw Error("Wait for syncing to finish.");
+          return {charges: all.docs.map(d => ({...d.data(), id:d.id})), settings:prefs.data() || {}};
+        }
+        async function commit(before, after, ids, equal) {
+          check();
+          const refs = ids.map(id => F.doc(col, id));
+          const prior = new Map(before.charges.map(c=>[c.id,c])), next = new Map(after.charges.map(c=>[c.id,c]));
+          return F.runTransaction(fs, async tx => {
+            check();
+            linked(await tx.get(link));
+            const prefs = await tx.get(settings);
+            const docs = await Promise.all(refs.map(ref=>tx.get(ref)));
+            check();
+            if (!equal(prefs.data() || {}, before.settings) || docs.some((d,i)=>
+                !equal(d.exists() ? {...d.data(), id:ids[i]} : undefined, prior.get(ids[i]))))
+              throw Error("A record changed during review. Reopen the backup.");
+            refs.forEach((ref,i)=>{
+              const c = next.get(ids[i]);
+              if (!c) tx.delete(ref);
+              else { const {id,...fields} = c; tx.set(ref,fields); }
+            });
+            if (!equal(before.settings, after.settings)) tx.set(settings, after.settings);
+          });
+        }
+        return {key:JSON.stringify([uid,target]), read, commit, check};
+      },
       // Copy charges (keeping their ids) and, if the account has none yet, settings.
       async merge(charges, settings) {
         const list = charges.filter(c => c && c.id && c.date);

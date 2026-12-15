@@ -802,7 +802,7 @@ body.awaiting-list :is(.lifetime,.side-nav button,.widget-trigger) {display:none
     <div class="fld"><span>Backup</span>
       <div class="sheet-actions">
         <button type="button" class="btn ghost" id="exportBtn">Save backup file</button>
-        <button type="button" class="btn ghost" id="importBtn">Load backup file</button>
+        <button type="button" class="btn ghost" id="importBtn">Review backup</button><button type="button" class="btn ghost" id="recoveryBtn">Recovery snapshot</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden>
       </div>
       <p class="hint" id="backupHint">Charges are saved on this device. Save a backup now and then, and use it to copy charges to another device.</p>
@@ -1892,30 +1892,200 @@ $("#exportBtn").addEventListener("click", () => {
   toast("Backup file saved");
 });
 $("#importBtn").addEventListener("click", () => $("#importFile").click());
-$("#importFile").addEventListener("change", async e => {
-  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  try {
-    const j = JSON.parse(await f.text());
-    if (!j || !Array.isArray(j.charges)) throw 0;
-    const have = new Set(charges.map(c => c.id));
-    const valid = j.charges.filter(c => c && c.id && c.date);
-    const added = valid.filter(c => !have.has(c.id)).length, updated = valid.length - added;
-    const msg = `Backup loaded · ${added} new` + (updated ? `, ${updated} updated` : "");
-    closeSheet("#setScrim");
-    // Cars from the file are added to the cars already here; other settings in the file win.
-    const merged = { ...settings, ...(j.settings || {}), cars: mergeCars(settings.cars, j.settings && j.settings.cars) };
-    if (db === Store) {
-      const byId = new Map(charges.map(c => [c.id, c]));
-      for (const c of j.charges) if (c && c.id && c.date) byId.set(c.id, c);
-      Store.replaceAll([...byId.values()], merged);
-      toast(msg);
-    } else {
-      toast("Loading backup…");
-      window.Cloud.merge(j.charges, null).then(() => db.doc("settings/main").set(merged)).then(() => toast(msg), () => toast("The backup didn't load. Check the connection and try again."));
-    }
-  } catch { toast("That file isn't a Charge Log backup."); }
+let restoreHost, restoreSeq=0;
+function dismissRestore(){restoreSeq++;restoreHost?.remove();restoreHost=null;}
+$("#importFile").addEventListener("change", async e=>{
+  const file=e.target.files[0];e.target.value="";if(!file)return;
+  if(file.size>5000000)return toast("Backup exceeds the 5 MB review limit.");
+  await openRestore(file);
 });
-
+$("#recoveryBtn").onclick=()=>openRestore(null);
+async function openRestore(file){
+  if(!canWrite||!loaded)return;
+  dismissRestore();
+  const token=restoreSeq, store=db, active=()=>token===restoreSeq&&db===store&&canWrite;
+  closeSheet("#setScrim");
+  const host=document.createElement('div');host.id='restoreHost';document.body.appendChild(host);restoreHost=host;
+  const root=host.attachShadow({mode:'open'});
+  root.innerHTML="<style>\n*{box-sizing:border-box}.restore{margin:0;background:#101113;color:#fafafa;font:15px/1.48 'Segoe UI',system-ui,sans-serif;color-scheme:dark;--a:#70e1c4;--line:#333539}header,.row,footer,nav,label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:18px 5%;border-bottom:1px solid var(--line);font-size:20px;font-weight:650}svg{vertical-align:middle}small,p,.dim{color:#adb1bb;font-size:14px}small{display:block;font-weight:400}.push{margin-left:auto}main{max-width:1010px;padding:32px 22px 60px;margin:auto}h1{font-size:clamp(28px,5vw,36px);letter-spacing:-1px;margin:6px 0}h2{font-size:18px;margin:0 0 15px}p{margin:5px 0 18px}.tag{color:var(--a);font-size:12px;letter-spacing:1px;font-weight:700;text-transform:uppercase}.pill{background:#193631;border-radius:20px;padding:6px 12px}.card,dialog{margin:auto;background:#1b1c20;border:1px solid var(--line);border-radius:16px;padding:22px;min-width:0;overflow-wrap:anywhere}button,.pick,select{cursor:pointer;font:600 14px 'Segoe UI',system-ui;color:inherit;background:#292b30;border:1px solid #3b3e44;border-radius:9px;padding:10px 14px}button:hover,.pick:hover{filter:brightness(1.22)}button:disabled{opacity:.42;cursor:default}.primary{background:var(--a);border-color:transparent;color:#102521}.grid{display:grid;grid-template-columns:1.13fr 1fr;gap:16px;margin:16px 0}.bar{height:9px;display:flex;gap:3px;border-radius:6px;overflow:hidden;margin:20px 0}.stat{display:flex;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;align-items:center;padding:12px 0;gap:10px;font-weight:500}.stat:hover{background:#24262b}.stat b{margin-left:auto;font-variant-numeric:tabular-nums}.dot{width:9px;height:9px;border-radius:50%}label{flex-wrap:nowrap;align-items:flex-start;margin:14px 0;font-weight:500}input{width:17px;height:17px;accent-color:var(--a);flex:none;margin:3px 0}hr{border:0;border-top:1px solid var(--line);margin:18px 0}footer{margin:18px 0}.warn{color:#ffc480}.good{color:var(--a)}dialog{margin:auto;width:min(720px,94vw);max-height:86vh;color:inherit}dialog::backdrop{background:#000a}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#111215;padding:12px;border-radius:8px;max-height:280px;overflow:auto}summary{cursor:pointer}details{margin:12px 0}#error{color:#ffabac}#error:empty{display:none}.pick{margin:0}.pick:focus-within{outline:2px solid white}.pick input{position:absolute;opacity:0;width:1px}.num{font-size:28px;letter-spacing:-1px}#list{max-height:56vh;overflow:auto}nav{margin-top:24px}button:focus-visible{outline:2px solid var(--a)}@media(max-width:740px){.grid{grid-template-columns:1fr}main{padding:22px 14px}.card{padding:16px}header{font-size:17px}.push{margin-left:0}footer button{flex:auto}.row{justify-content:space-between}}\ndialog{margin:auto;width:min(760px,96vw);padding:20px}dialog h2{margin:0}dialog>.row{justify-content:space-between;margin-bottom:16px}#list{padding-right:6px;max-height:58vh;scrollbar-width:thin;scrollbar-color:#55585f transparent}.charge{min-width:0;max-width:100%;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:14px 0}.summary{display:grid;grid-template-columns:1.55fr 1fr 1fr auto;align-items:center;gap:12px;font-variant-numeric:tabular-nums;cursor:pointer}.summary::-webkit-details-marker{display:none}.summary:after{content:'›';font-size:20px;color:#999}.charge[open] .summary:after{transform:rotate(90deg)}.summary small{font-size:13px}.summary>span:nth-child(3){text-align:right}.summary>span{min-width:0}.change{display:grid;grid-template-columns:1fr 1.15fr 1.15fr;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line);font-size:14px}.change>*{min-width:0}.comparison{background:#121316;border-radius:10px;margin:12px 0;overflow:hidden}.charge{margin:0}.choice{display:flex;gap:6px;margin:12px 0}.choice button[aria-pressed=true]{background:#183c34;color:var(--a);border-color:#377567}.tech{color:#a8aeb9;font-size:13px}.tech pre{color:#ddd}.charge .dot{display:inline-block;margin-right:6px}.summary b{font-size:15px}.hint{margin:12px 0;color:#aeb3be;font-size:14px}@media(max-width:540px){dialog{margin:auto;padding:13px}.summary{gap:6px;grid-template-columns:1.3fr 1fr 1fr 9px}.summary b,.summary small,.change{font-size:12px}.summary{max-width:100%;padding-right:7px}.choice button{padding:7px!important}.change{padding:8px 5px}.choice button,#actions button{font-size:12px;padding:9px}.summary small{line-height:1.6}}\n.restore{margin:0;padding:0;width:100%;height:100%;max-height:none;max-width:none;border:0;border-radius:0}.restore>header{justify-content:space-between}#app:empty{display:none}</style><dialog class=restore id=panel><header>Charge Log<button id=exit>Close</button></header><main><div class=tag>Settings / Backups</div><h1>Restore a backup</h1><p>Review the changes before saving. Charges missing from the file stay in your list.</p><div class=card><b id=name></b><small id=meta></small></div><p id=error role=alert></p><section id=app></section><nav><button id=snapshot disabled>Download recovery snapshot</button><button id=undo disabled>Undo restore</button></nav><p>The latest pre-restore snapshot stays in this browser on this device. Download it before clearing site data.</p></main><dialog id=modal><div class=row><h2 id=title></h2><button class=push data-closemodal>Close</button></div><div id=list></div><div id=actions></div></dialog>\n</dialog>";
+  const panel=root.getElementById('panel');
+  let busy=false;
+  root.getElementById('exit').onclick=()=>{if(!busy)dismissRestore()};
+  panel.oncancel=e=>{if(busy)e.preventDefault()};
+  panel.onclose=()=>{if(active())dismissRestore()};
+  panel.showModal();
+  root.getElementById('name').textContent=file?.name||'Recovery snapshot';
+  root.getElementById('meta').textContent='Checking the current list…';
+  try {
+    const session=store===Store?{
+      key:'local',check(){if(!active())throw Error('List changed')},
+      read(){const raw=localStorage.getItem(Store.KEY);if(!raw)return {charges:[],settings:{}};
+        const v=JSON.parse(raw);if(!Array.isArray(v.charges)||!v.settings)throw Error('Local data unavailable');return v},
+      commit(before,after,ids,equal){
+        this.check();if(!equal(this.read(),before))throw Error('List changed');
+        Store.replaceAll(after.charges,after.settings);
+      }
+    }:await store.restoreSession();
+const $=id=>root.getElementById(id),copy=x=>JSON.parse(JSON.stringify(x)),esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),pretty=x=>esc(JSON.stringify(x,null,2)),obj=x=>x&&typeof x==='object'&&!Array.isArray(x),num=x=>Number.isFinite(x)&&x>=0,stamp=x=>Number.isSafeInteger(x)&&x>0&&x<=8640000000000000;
+const key=x=>JSON.stringify(x,(_,v)=>obj(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+let db=await session.read(),backup,rows,choices,fileName,opts;
+session.check();
+if(!active())return;
+const snapshotKey="chargelog.recovery.v1."+session.key;
+const equal=(a,b)=>key(a)===key(b);
+const display=x=>({...x,settings:{...x.settings,cars:x.settings.cars||[]}});
+let baseline=db;db=display(db);
+const labels=['New charges','Newer in backup','Identical','Newer here','Needs review','Invalid records'],colors=['#70e1c4','#82baff','#737986','#ffbe71','#cbb1ff','#ff888b'];
+function validate(c,counts,cars){
+if(obj(c)){
+  if(Object.keys(c).some(k=>!['id','type','date','cost','kwh','odo','createdAt','updatedAt','location','notes','car','by','socStart','socEnd','unitPrice'].includes(k)))return 'Unsupported charge fields';
+  if(['notes','location','by','car'].some(k=>c[k]!=null&&typeof c[k]!=='string'))return 'Invalid text field';
+  if(['socStart','socEnd'].some(k=>c[k]!=null&&(!num(c[k])||c[k]>100)))return 'Invalid battery percentage';
+  if([c.id,c.car,c.by].some(x=>x!=null&&(typeof x!=='string'||Object.hasOwn(Object.prototype,x)||!/^[a-zA-Z0-9_.-]{1,200}$/.test(x))))return 'Invalid identifier';
+  if(c.kwh>100000||c.cost>1e9||c.odo>1e10||c.unitPrice>1e6)return 'Value out of range';
+}
+if(!obj(c)||typeof c.id!=='string'||!c.id.trim()||c.id.includes('/')||['__proto__','constructor','prototype','.','..'].includes(c.id))return 'Invalid ID';
+if(counts.get(c.id)>1)return 'Duplicate ID in file';
+if(typeof c.date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(c.date)||!Number.isFinite(Date.parse(c.date))||new Date(c.date).toISOString().slice(0,10)!==c.date)return 'Invalid calendar date';
+if(!['home','public','fast','work'].includes(c.type))return 'Unknown charger type';
+if(!num(c.kwh)||!c.kwh)return 'Energy must be positive';
+if(typeof c.cost==='string'&&/^\d+([.,]\d+)?$/.test(c.cost.trim()))c.cost=Number(c.cost.replace(',','.'));
+for(let k of ['cost','odo','unitPrice'])if(c[k]!=null&&!num(c[k]))return 'Invalid '+k;
+for(let k of ['createdAt','updatedAt'])if(c[k]!=null&&!stamp(c[k]))return 'Invalid '+k;
+if(c.car!=null&&c.car!==''&&!cars.has(c.car))return 'Unknown vehicle';
+return ''}
+function analyse(data,name){
+if(data?.previewOnly||data?.charges?.some?.(c=>/^demo-\d+$/.test(c?.id)))throw Error("Demo files cannot be restored here.");
+if(!obj(data)||!Array.isArray(data.charges)||data.app!=null&&data.app!=='charge-log'||data.version!=null&&data.version!==1||data.settings!=null&&!obj(data.settings))throw Error('Choose a Charge Log version 1 backup with a charges array.');
+const src=copy(data),s=src.settings||{},cars=new Map(db.settings.cars.map(c=>[c.id,c])),counts=new Map(),have=new Map(db.charges.map(c=>[c.id,c]));
+if(Array.isArray(s.cars))for(let c of s.cars)if(obj(c)&&typeof c.id==='string'&&/^[a-zA-Z0-9_.-]{1,200}$/.test(c.id)&&!Object.hasOwn(Object.prototype,c.id)&&typeof c.name==='string'&&c.name.trim()&&!cars.has(c.id))cars.set(c.id,{id:c.id,name:c.name});
+for(let c of src.charges)counts.set(c?.id,(counts.get(c?.id)||0)+1);
+const result=src.charges.map((c,i)=>{let reason=validate(c,counts,cars),old=have.get(c?.id),kind=reason?5:!old?0:key(old)===key(c)?2:!stamp(old.updatedAt)||!stamp(c.updatedAt)||old.updatedAt===c.updatedAt?4:c.updatedAt>old.updatedAt?1:3;return {i,c,old,kind,reason,vehicle:cars.get(c?.car)}});
+let prefs={};
+if(['blue','teal','green','graphite','rose'].includes(s.accent))prefs.accent=s.accent;
+if(['bars','line','area'].includes(s.chartStyle))prefs.chartStyle=s.chartStyle;
+if(num(s.homePrice)&&s.homePrice<10000)prefs.homePrice=s.homePrice;
+if(Array.isArray(s.homePrices)&&s.homePrices.every(x=>obj(x)&&typeof x.from==='string'&&(!x.from||/^\d{4}-(0[1-9]|1[012])(-\d\d)?$/.test(x.from))&&num(x.price)&&x.price<10000))prefs.homePrices=s.homePrices.map(({from,price})=>({from,price}));if(['auto','light','dark'].includes(s.theme))prefs.theme=s.theme;if(['km','mi'].includes(s.unit))prefs.unit=s.unit;if(['EUR','USD','GBP','CHF','NOK','SEK','PLN','CZK','DKK','CAD','AUD'].includes(s.currency)&&typeof s.currency==='string')prefs.currency=s.currency;
+const claims=obj(s.claimed)&&Object.entries(s.claimed).every(([k,v])=>/^\d{4}-(0[1-9]|1[012])$/.test(k)&&(v===null||num(v)))?s.claimed:null;
+key(src);backup=src;rows=result;fileName=name;choices=new Set();opts={add:true,update:true,settings:false,claims:false,fail:false,prefs,paid:claims};$('error').textContent='';render()}
+const selected=r=>r.kind===0?opts.add:r.kind===1?opts.update:choices.has(r.i),plan=()=>rows.filter(selected);
+function box(k,title,sub,disabled=false){return '<label><input type=checkbox '+(opts[k]?'checked ':'')+(disabled?'disabled ':'')+'data-opt="'+k+'"><span>'+title+'<small>'+esc(sub)+'</small></span></label>'}
+function render(){
+$('name').textContent=fileName;$('meta').textContent=rows.length+' records · '+(Number.isFinite(Date.parse(backup.exportedAt))?new Date(backup.exportedAt).toLocaleDateString('en-IE',{dateStyle:'medium'}):'Export date unavailable');
+const counts=labels.map((_,k)=>rows.filter(r=>r.kind===k).length),n=plan().length;
+$('app').innerHTML='<div class=grid><div class=card><h2>File comparison</h2><b class=num>'+n+' of '+rows.length+'</b> <span class=dim>selected</span><div class=bar>'+counts.map((v,k)=>v?'<i style="flex:'+v+';background:'+colors[k]+'"></i>':'').join('')+'</div>'+labels.map((l,k)=>'<button class=stat data-review="'+k+'" '+(counts[k]?'':'disabled')+'><i class=dot style="background:'+colors[k]+'"></i>'+l+'<b>'+counts[k]+'</b> ›</button>').join('')+'<small style="margin-top:14px">Open a category to inspect its records.</small></div><div class=card><h2>Restore options</h2>'+box('add','Add missing charges','Include vehicle names required by selected records.')+box('update','Apply newer edits','Only when the backup timestamp is later.')+'<button data-review="-1">Review conflicts ('+(counts[3]+counts[4])+')</button><small style="margin-top:8px">'+choices.size+' overrides selected. Other conflicts stay untouched.</small><hr>'+box('settings','Restore preferences',Object.entries(opts.prefs).map(([k,v])=>k+' → '+(Array.isArray(v)?v.length+' rates':v)).join(' · ')||'No supported preferences',!Object.keys(opts.prefs).length)+box('claims','Replace work claim statuses',opts.paid?Object.keys(opts.paid).length+' months in file. Replaces all existing months.':'No valid claim history',!opts.paid)+'</div></div><footer><div><b>'+db.charges.length+' charges currently saved</b><small>A snapshot is created before each restore.</small></div><button class="primary push" id=go '+(!n&&!opts.settings&&!opts.claims?'disabled':'')+' >Restore '+(n?n+' charge'+(n===1?'':'s'):'settings')+' →</button></footer>'}
+function modal(title,body,actions=''){$('title').textContent=title;$('list').innerHTML=body;$('list').scrollTop=0;$('actions').innerHTML=actions;$('modal').showModal()}
+const fieldNames={cost:'Cost',date:'Date',type:'Charger',kwh:'Energy',odo:'Odometer',updatedAt:'Last edited',createdAt:'Created',car:'Vehicle',notes:'Notes',location:'Location',by:'Author',unitPrice:'Unit price',socStart:'Start battery',socEnd:'End battery'};
+function fmt(k,v,s){
+if(v==null)return v===null?'Not recorded':'Missing';
+if(typeof v==='object')return esc(JSON.stringify(v));
+if(k==='type'&&['home','work','fast','public'].includes(v))return ({home:'Home',work:'Work',fast:'Fast DC',public:'Public'})[v]||esc(v);
+if(k==='date'&&typeof v==='string'&&Number.isFinite(Date.parse(v)))return new Date(v).toLocaleDateString('en-IE',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+if(['updatedAt','createdAt'].includes(k)&&stamp(v))return new Date(v).toLocaleString('en-IE',{dateStyle:'medium',timeStyle:'medium'});
+if(k==='cost'&&num(v))return v.toLocaleString('en-IE',{style:'currency',currency:/^[A-Z]{3}$/.test(s.currency)?s.currency:'EUR',maximumFractionDigits:6});
+if(k==='odo'&&num(v))return v.toLocaleString('en-IE')+' '+(s.unit==='mi'?'mi':'km');
+if(k==='kwh'&&num(v))return v+' kWh';
+if(k==='car'&&Array.isArray(s.cars))return esc(s.cars.find(x=>x?.id===v)?.name||v);
+return esc(v)||'Empty'}
+function choose(i,on,btn){if(on)choices.add(i);else choices.delete(i);for(let b of btn.parentElement.children)b.setAttribute('aria-pressed',b===btn);render()}
+function chargeRow(r){
+let c=r.c||{},s=backup.settings||{},o=r.old,diff=o&&[1,3,4].includes(r.kind),manual=[3,4].includes(r.kind);
+let fields=diff?[...new Set([...Object.keys(o),...Object.keys(c)])].filter(k=>key(o[k])!==key(c[k])).sort((a,b)=>(a==='updatedAt')-(b==='updatedAt')):[];
+let compare=diff?'<div class=comparison><div class="change dim"><span>Changed</span><span>Current</span><span>Backup</span></div>'+fields.map(k=>'<div class=change><span>'+esc(Object.hasOwn(fieldNames,k)?fieldNames[k]:k)+'</span><span>'+fmt(k,o[k],db.settings)+'</span><b class=good>'+fmt(k,c[k],s)+'</b></div>').join('')+'</div>':'';
+let buttons=manual?'<div class=choice><button aria-pressed="'+!choices.has(r.i)+'" data-keep="'+r.i+'">Keep current</button><button aria-pressed="'+choices.has(r.i)+'" data-take="'+r.i+'">Use backup</button></div>':'';
+return '<details class=charge '+(manual?'open':'')+'><summary class=summary><span><b>'+fmt('date',c.date,s)+'</b><small>'+fmt('type',c.type,s)+'</small></span><span>'+fmt('kwh',c.kwh,s)+'<small>'+fmt('odo',c.odo,s)+'</small></span><span><b>'+fmt('cost',c.cost,s)+'</b><small style="color:'+colors[r.kind]+'">'+['New','Newer file','✓ Identical','Older file','Review','Invalid'][r.kind]+'</small></span></summary><div class=hint>'+esc(r.reason||['New charge in the file.','Backup edited more recently.','All fields match. No action needed.','Your current record is newer.','Edit dates are missing or tied. Keep the current version unless you recognise the change.'][r.kind])+'</div>'+compare+buttons+'<details class=tech><summary>Technical details</summary><pre>'+pretty(diff?{current:o,backup:c}:c)+'</pre></details></details>'}
+function review(k){const items=rows.filter(r=>k<0?[3,4].includes(r.kind):r.kind===k);let pos=0;
+function draw(){modal(k<0?'Review conflicts':labels[k],(k===2?'<p>All '+items.length+' records match. Nothing will be replaced.</p>':'')+items.slice(pos,pos+40).map(chargeRow).join('')||'No conflicts.', '<footer><button id=prev>Previous</button><button id=next>Next</button><button class="primary push" data-closemodal>Done</button></footer>');$('prev').disabled=!pos;$('next').disabled=pos+40>=items.length;$('prev').onclick=()=>{pos-=40;draw()};$('next').onclick=()=>{pos+=40;draw()}}draw()}
+function normal(state){return {...state,charges:[...state.charges].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}}
+function matches(a,b){return equal(normal(a),normal(b))}
+function snapshot(){return JSON.parse(localStorage.getItem(snapshotKey)||'null')}
+function setBusy(v){busy=v;$('exit').disabled=v;$('snapshot').disabled=v||!localStorage.getItem(snapshotKey);$('undo').disabled=v||!undoState}
+let undoState=null;
+$('snapshot').onclick=()=>{
+  session.check();const snap=snapshot();if(!snap)return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(snap,null,2)],{type:'application/json'}));
+  a.download='charge-log-before-restore-'+todayISO()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+function confirmPlan(){
+  let list=plan(),add=list.filter(r=>!r.old).length;
+  modal('Confirm restore','<p>'+add+' new · '+(list.length-add)+' updated · '+(rows.length-list.length)+' skipped</p>'+
+   (choices.size?'<p class=warn>'+choices.size+' protected records will be replaced.</p>':'')+
+   (opts.settings?'<b>Preferences and rates</b><pre>'+pretty(opts.prefs)+'</pre>':'')+
+   (opts.claims?'<b>Work claims · before and after</b><pre>'+pretty([db.settings.claimed,opts.paid])+'</pre>':'')+
+   '<p>A new snapshot will replace the previous recovery file on this device. Undo is available here until you close this screen.</p>'+
+   (list.length>200?'<p>Large restore. Each group of 200 saves separately. Completed groups remain saved if interrupted.</p>':''),
+   '<footer><button class=primary id=confirm>Confirm restore</button></footer>');
+  $('confirm').onclick=()=>{$('modal').close();runRestore(list,false)};
+}
+root.addEventListener('change',e=>{let k=e.target.dataset.opt;if(k&&!busy){opts[k]=e.target.checked;render()}});
+root.addEventListener('click',e=>{
+  let b=e.target.closest('button');if(!b||busy)return;
+  let d=b.dataset;
+  if('review' in d)review(+d.review);
+  if('keep' in d||'take' in d)choose(+(d.take??d.keep),'take' in d,b);
+  if('closemodal' in d)$('modal').close();
+  if(b.id==='go')confirmPlan();
+});
+$('undo').onclick=()=>{
+  modal('Undo this restore?','<p>This removes the newly added charges and returns edited records and settings to their earlier values. Undo stops if the list has changed.</p>','<button id=reverse>Confirm undo</button>');
+  $('reverse').onclick=()=>{$('modal').close();runRestore([],true)}
+};
+async function runRestore(list,reverse){
+ if(busy)return;
+ let finished=0,expected=reverse?undoState.after:baseline;
+ try{
+  setBusy(true);$('error').textContent='';$('app').textContent='Checking for newer changes…';
+  session.check();let latest=await session.read();
+  if(!matches(latest,expected))throw Error('changed');
+  if(!reverse){
+    const snap={app:'charge-log',version:1,exportedAt:new Date().toISOString(),charges:latest.charges,settings:latest.settings};
+    localStorage.setItem(snapshotKey,JSON.stringify(snap));
+    if(!equal(snapshot(),snap))throw Error('snapshot');
+  }
+  let ids=reverse?undoState.ids.slice().reverse():list.map(r=>r.c.id);
+  const target=reverse?new Map(undoState.before.charges.map(c=>[c.id,c])):null;
+  for(let offset=0;offset<Math.max(1,ids.length);offset+=200){
+    session.check();
+    const part=ids.slice(offset,offset+200),last=offset+200>=ids.length;
+    const records=new Map(expected.charges.map(c=>[c.id,c])),prefs=copy(expected.settings);
+    if(reverse){for(const id of part){if(target.has(id))records.set(id,target.get(id));else records.delete(id)}}
+    else{
+      for(const r of list.slice(offset,offset+200)){
+        records.set(r.c.id,r.c);
+        if(r.vehicle&&!(prefs.cars||[]).some(v=>v.id===r.vehicle.id))(prefs.cars||=[]).push(r.vehicle)
+      }
+      if(last&&opts.settings)Object.assign(prefs,opts.prefs);
+      if(last&&opts.claims)prefs.claimed=opts.paid;
+    }
+    const after={charges:[...records.values()],settings:reverse&&last?undoState.before.settings:prefs};
+    $('app').textContent='Saving… '+finished+' of '+ids.length+' charges confirmed.';
+    await session.commit(expected,after,part,equal);
+    expected=after;finished+=part.length;
+  }
+  if(!matches(await session.read(),expected))throw Error('changed');
+  session.check();
+  if(!active())return;
+  undoState=reverse?null:{before:baseline,after:expected,ids};
+  let added=list.filter(r=>!r.old).length;
+  let message=reverse?'Restore undone':added+' new · '+(list.length-added)+' updated · '+(rows.length-list.length)+' skipped';
+  $('app').innerHTML='<div class=card><h2 class=good>'+(reverse?'Undo verified':'Restore verified')+'</h2><p>'+message+'</p>'+
+   (reverse?'':[['Applied',list],['Skipped',rows.filter(r=>!selected(r))]].map(([l,a])=>'<details><summary>'+l+' ('+a.length+')</summary><pre>'+a.map(r=>esc(r.c?.id||'Row '+(r.i+1))+' · '+(r.reason||labels[r.kind])).join('\\n')+'</pre></details>').join(''))+'</div>';
+  $('meta').textContent=expected.charges.length+' charges now saved';toast(message);
+ }catch(err){
+   undoState=null;
+   $('app').textContent='';$('error').textContent=err?.name==='QuotaExceededError'?'Not enough space for a snapshot. No restore was started.':
+    'Could not verify the entire operation. '+finished+' charge writes acknowledged. Other changes may have reached the server. Check your connection, then reopen the file to compare again before retrying.';
+ }finally{setBusy(false)}
+}
+setBusy(false);
+if(!file){$('meta').textContent=snapshot()?'Saved on this device · '+new Date(snapshot().exportedAt).toLocaleString():'No recovery snapshot on this device.';return}
+const raw=await file.text();if(!active())return;
+analyse(JSON.parse(raw),file.name);
+ }catch(err){
+    root.getElementById('meta').textContent='No changes made.';
+    root.getElementById('error').textContent=err instanceof SyntaxError?'Invalid JSON file.':err?.message?.startsWith('Demo files')?'Demo files cannot be restored here.':'Unable to review this backup. Check the file, connection and app version, then reopen.';
+ }
+}
 /* ---------- modes: on this device only, or synced through a Firebase account ---------- */
 let unsub = null, cloudTimer = null, registered = false;
 const localSync = () => { if (db !== Store) return; const s = Store.read(); charges = s.charges; rawSettings = s.settings; settings = { ...DEFAULTS, ...s.settings }; loaded = true; applyUnits(); renderAll(); };
@@ -1934,6 +2104,7 @@ function setSync(state) {
 }
 
 function onAuth(user) {
+  dismissRestore();
   clearTimeout(cloudTimer); registered = false;
   if (unsub) { unsub(); unsub = null; }
   if (!user) {
@@ -2015,6 +2186,6 @@ function boot() {
 boot();
 })();
 </script>
-<script type="module" src="cloud.js?v=20261121a"></script>
+<script type="module" src="cloud.js?v=restore-v2"></script>
 </body>
 </html>
