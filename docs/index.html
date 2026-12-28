@@ -288,7 +288,9 @@ button{font:inherit;color:inherit}
 .leg{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:var(--surface-2);min-width:0}
 .leg .sw{width:10px;height:10px;border-radius:3px;margin-top:5px;flex:none}
 .leg b{display:block;font-size:14px;font-weight:600}
-.leg span{font-size:12.5px;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
+.leg > div{min-width:0}
+.leg .leg-cost{display:block;font-family:var(--display);font-size:17px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.25;margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.leg span{display:block;font-size:12.5px;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
 @media (max-width:720px){.legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* filters + list */
@@ -479,6 +481,7 @@ button{font:inherit;color:inherit}
 @media (max-width:359px){
   .tile .val,.tile.feature .val{font-size:19px}.tile .val small{font-size:11px;margin-left:2px}
   .yearsum b{font-size:14px}.yearsum b small{font-size:10.5px;margin-left:2px}
+  .leg .leg-cost{font-size:14px}
   .claim-top div{padding:8px 9px}.claim-top b{font-size:13.5px}.claim-top span{font-size:10px}
 }
 
@@ -1509,7 +1512,7 @@ function renderLegend() {
   $("#legend").innerHTML = Object.entries(TYPES).map(([t, T]) => {
     const s = sums(list.filter(c => c.type === t));
     const share = total > 0 ? Math.round(s.kwh / total * 100) : 0;
-    return `<div class="leg"><i class="sw" style="background:var(--${t})"></i><div><b>${T.label}</b><span>${s.n ? `${share}% of energy · ${money(s.avg, 3)}/kWh` : "No charges yet"}</span></div></div>`;
+    return `<div class="leg"><i class="sw" style="background:var(--${t})"></i><div><b>${T.label}</b>${s.n ? `<strong class="leg-cost">${money(s.cost)}</strong><span>${share}% of energy · ${money(s.avg, 3)}/kWh</span>` : "<span>No charges yet</span>"}</div></div>`;
   }).join("");
 }
 

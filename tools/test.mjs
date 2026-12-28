@@ -27,6 +27,7 @@ function expected(charges, settings, year = "2026") {
   for (const car of cars) { const w = byOdo(car); for (let i = 1; i < w.length; i++) { ek += w[i].kwh; ec += cost(w[i]); since[w[i].id] = w[i].odo - w[i - 1].odo; } if (w.length > 1) ed += w[w.length - 1].odo - w[0].odo; }
   const y = charges.filter(c => c.date.startsWith(year)); let yd = 0, ykd = 0;
   for (const c of y) if (since[c.id] >= 0) { yd += since[c.id]; ykd += c.kwh; }
+  const byType = Object.fromEntries(["home", "public", "fast", "work"].map(t => [t, sum(y.filter(c => c.type === t), cost)]));
   const work = {}; for (const c of y.filter(c => c.type === "work")) work[c.date.slice(0, 7)] = (work[c.date.slice(0, 7)] || 0) + cost(c);
   let paid = 0, owed = 0;
   for (const [k, v] of Object.entries(work)) { const amt = r(v, 2), cl = (settings.claimed || {})[k]; if (typeof cl === "number") { paid += Math.min(cl, amt); if (amt - cl > 0.004) owed += amt - cl; } else owed += amt; }
@@ -34,7 +35,7 @@ function expected(charges, settings, year = "2026") {
   return {
     count: charges.length, monthCost: sum(m, cost), monthKwh: sum(m, c => c.kwh), monthN: m.length,
     avg: sum(charges, cost) / sum(charges, c => c.kwh), allCost: sum(charges, cost), eff: ek / ed * 100, per100: ec / ed * 100,
-    yCost: sum(y, cost), yKwh: sum(y, c => c.kwh), yN: y.length, yDist: yd, yEff: ykd / yd * 100, paid, owed,
+    yCost: sum(y, cost), yKwh: sum(y, c => c.kwh), yN: y.length, yDist: yd, yEff: ykd / yd * 100, paid, owed, byType,
     months: Object.fromEntries(Array.from({ length: 12 }, (_, i) => `${year}-${pad(i + 1)}`).map(k => [k, { cost: sum(inMonth(k), cost), kwh: sum(inMonth(k), c => c.kwh), n: inMonth(k).length }])),
   };
 }
@@ -43,7 +44,7 @@ function expected(charges, settings, year = "2026") {
 const READ = `
   const t = s => [...document.querySelectorAll(s)].map(e => e.innerText.replace(/\\s+/g, " ").trim());
   const st = JSON.parse(localStorage.getItem("chargelog.v1"));
-  return { stats: t("#stats .tile .val"), statSubs: t("#stats .tile .sub"), year: t("#yearSum b"), claims: t("#claimTop b"), sub: document.querySelector("#subline").textContent, data: st };`;
+  return { stats: t("#stats .tile .val"), statSubs: t("#stats .tile .sub"), year: t("#yearSum b"), legendCosts: t("#legend .leg .leg-cost"), legendSubs: t("#legend .leg span"), claims: t("#claimTop b"), sub: document.querySelector("#subline").textContent, data: st };`;
 
 const demo = buildDemo(), server = await serve(demo.dir), page = await browser();
 const files = mkdtempSync(join(tmpdir(), "chargelog-files-"));
@@ -67,6 +68,9 @@ try {
   ok(num(s.year[2]) === e.yN, `charges in 2026 (${e.yN})`, s.year[2]);
   ok(num(s.year[3]) === e.yDist, `distance in 2026 (${e.yDist} km)`, s.year[3]);
   ok(near(num(s.year[4]), e.yEff, 1), `efficiency in 2026 (${r(e.yEff, 1)})`, s.year[4]);
+  const legExpected = ["home", "public", "fast", "work"].map(t => e.byType[t]);
+  ok(s.legendCosts.length === 4 && legExpected.every((v, i) => near(num(s.legendCosts[i]), v, 2)) && s.legendSubs.every(t => /% of energy · .*\/kWh/.test(t)),
+    "category legend shows total spend, % of energy and price/kWh", s.legendCosts.join(" / "));
   ok(near(num(s.claims[0]), e.paid, 2) && near(num(s.claims[1]), e.owed, 2), `work claims: claimed ${r(e.paid, 2)}, to claim ${r(e.owed, 2)}`, s.claims.join(" / "));
 
   section("Month pages match");
@@ -231,7 +235,7 @@ try {
     await page.viewport(w, h, 1, w < 768);
     await page.goto(URL0 + "?seed", 900);
     const L = await page.eval(`${CUT}
-      const res = { overflow: document.documentElement.scrollWidth > innerWidth + 1, cut: cut("#stats .tile .val, #yearSum b, #claimTop b, .carbar button, .seg-mini button, .chip, .leg b, .claim .ca") };
+      const res = { overflow: document.documentElement.scrollWidth > innerWidth + 1, cut: cut("#stats .tile .val, #yearSum b, #claimTop b, .carbar button, .seg-mini button, .chip, .leg b, .leg .leg-cost, .claim .ca") };
       document.querySelector("#addBtn").click(); await new Promise(r => setTimeout(r, 300));
       const R = s => document.querySelector(s).getBoundingClientRect(), hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
       const f = ["#f-date", "#f-odo", "#f-kwh", "#f-cost"].map(R), sheet = R("#chargeForm");
