@@ -297,6 +297,15 @@ button{font:inherit;color:inherit}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.searchbar{position:relative;display:flex;align-items:center;min-width:0}
+.searchbar svg{position:absolute;left:12px;width:16px;height:16px;color:var(--muted);pointer-events:none}
+.searchbar input{width:100%;min-width:0;font:inherit;font-size:15px;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:9px 36px}
+.searchbar input:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
+.searchbar input::-webkit-search-cancel-button{display:none}
+.searchbar button{position:absolute;right:6px;width:28px;height:28px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;display:grid;place-items:center}
+.searchbar button:hover{background:var(--line);color:var(--ink)}
+.search-meta{margin:-6px 0 0;font-size:13px;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
+@media (max-width:650px){.searchbar input{font-size:16px}}
 .month{display:flex;align-items:baseline;gap:10px;padding:14px 4px 6px;border-bottom:1px solid var(--line)}
 .month h3{font-size:14px;font-weight:600;flex:1}
 .month span{font-size:12.5px;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
@@ -687,6 +696,12 @@ body.awaiting-list :is(.lifetime,.side-nav button,.widget-trigger) {display:none
         <button type="button" class="chip" data-f="work" aria-pressed="false">Work</button>
       </div>
     </div>
+    <div class="searchbar" id="searchBar" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="searchInput" placeholder="Search location, notes, date or person…" aria-label="Search charges" autocomplete="off">
+      <button type="button" id="searchClear" aria-label="Clear search" hidden>×</button>
+    </div>
+    <p class="search-meta" id="searchMeta" aria-live="polite" hidden></p>
     <div id="list"></div>
   </section>
 <section id="extraWidgets" aria-label="Optional widgets" hidden></section>
@@ -896,7 +911,7 @@ const Store = {
 };
 try { const t = "__t"; localStorage.setItem(t, "1"); localStorage.removeItem(t); } catch { Store.ok = false; }
 let charges = [], settings = { ...DEFAULTS };
-let filter = "all", metric = "cost", editingId = null;
+let filter = "all", searchQuery = "", metric = "cost", editingId = null;
 let previewStyle = null;
 let me = null, myEmail = "";   // signed-in login (sync only)   // chart style being previewed in Settings, until saved or cancelled
 let carSel = (() => { try { return localStorage.getItem("chargelog.car") || "all"; } catch { return "all"; } })();
@@ -1558,22 +1573,37 @@ function rowHTML(c, dist, ro) {
 
 
 let historyScope = "";
+function searchText(c) {
+  const T = TYPES[Object.hasOwn(TYPES, c.type) ? c.type : "public"];
+  const d = c.date || "";
+  return [c.location || T.label, c.notes || "", T.label, carName(carOf(c)), c.by ? personName(c.by) : "", d, d ? dayLabel(d) : "", d ? monthName(ym(d)) : ""].join(" ").toLowerCase();
+}
 function renderList() {
-  const box = $("#list");
-  if (noDb) { box.innerHTML = `<div class="empty"><h3>Sign in to see the log</h3><p>The charge log is saved with your claude.ai account. Open this page while signed in to view and add charges.</p></div>`; return; }
-  if (!loaded) { box.innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>'; return; }
+  const box = $("#list"), sBar = $("#searchBar"), sMeta = $("#searchMeta");
+  if (noDb) { sBar.hidden = true; sMeta.hidden = true; box.innerHTML = `<div class="empty"><h3>Sign in to see the log</h3><p>The charge log is saved with your claude.ai account. Open this page while signed in to view and add charges.</p></div>`; return; }
+  if (!loaded) { sBar.hidden = true; sMeta.hidden = true; box.innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>'; return; }
   if (!charges.length) {
+    sBar.hidden = true; sMeta.hidden = true;
     const demo = { id: "demo", type: "home", location: "Home", date: todayISO(), kwh: 34.2, cost: 8.55, odo: 32410 };
     box.innerHTML = `<div class="empty"><h3>No charges yet</h3>
       <p>${canWrite ? "Tap <b>Log a charge</b> after each charge. Enter the kWh, the cost and your odometer, and the app works out price per kWh and efficiency." : "Charges logged by the owner appear here."}</p>
       <div class="demo"><span class="tag">Example</span>${rowHTML(demo, 286, true)}</div></div>`;
     return;
   }
-  const ds = distSince(); const rows = sorted().filter(c => inYear(c) && (filter === "all" || c.type === filter));
+  sBar.hidden = false;
+  $("#searchClear").hidden = !searchQuery;
+  const q = searchQuery.trim(), terms = q ? q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const ds = distSince();
+  const rows = sorted().filter(c => inYear(c) && (filter === "all" || c.type === filter) && (!terms.length || terms.every(t => searchText(c).includes(t))));
   const showHistory = document.body.dataset.view === "charges";
   $("#logTitle").textContent = (showHistory ? "Charge history · " : "Recent charges · ") + yearSel;
-  if (!rows.length) { box.innerHTML = `<div class="empty"><p>No ${filter === "all" ? "" : esc(TYPES[filter].label.toLowerCase()) + " "}charges in ${yearSel}${multiCar() && carSel !== "all" ? " for the " + esc(carName(carSel)) : ""}.</p></div>`; return; }
-  const scope = JSON.stringify([yearSel, carSel, filter]);
+  sMeta.hidden = !terms.length;
+  if (terms.length) {
+    const ms = sums(rows);
+    sMeta.textContent = rows.length ? `${nf(ms.n)} match${ms.n === 1 ? "" : "es"} · ${nf(ms.kwh, 0)} kWh · ${money(ms.cost)}` : "0 matches";
+  }
+  if (!rows.length) { box.innerHTML = `<div class="empty"><p>No ${filter === "all" ? "" : esc(TYPES[filter].label.toLowerCase()) + " "}charges${q ? ` matching “${esc(q)}”` : ""} in ${yearSel}${multiCar() && carSel !== "all" ? " for the " + esc(carName(carSel)) : ""}.</p></div>`; return; }
+  const scope = JSON.stringify([yearSel, carSel, filter, q.toLowerCase()]);
   const sameScope = scope === historyScope;
   historyScope = scope;
   const previous = [...box.querySelectorAll("details")];
@@ -1587,7 +1617,7 @@ function renderList() {
       groups.get(key).push(c);
     }
     box.innerHTML = [...groups].map(([key, entries], i) => {
-      const opened = sameScope && previous.length ? openMonths.has(key) : i === 0;
+      const opened = terms.length ? true : (sameScope && previous.length ? openMonths.has(key) : i === 0);
       return '<details class="history-month" data-month="' + esc(key) + '"' + (opened ? ' open' : '') + '><summary>' +
         (key ? esc(monthName(key)) : 'No date') + '<small>' + entries.length + (entries.length === 1 ? ' charge' : ' charges') + ' · ' +
         money(sums(entries).cost) + '</small></summary>' + entries.map(row).join("") + '</details>';
@@ -1895,6 +1925,9 @@ $("#list").addEventListener("click", e => {
 document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
   filter = b.dataset.f; document.querySelectorAll(".chip").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderList();
 }));
+$("#searchInput").addEventListener("input", e => { searchQuery = e.target.value; renderList(); });
+$("#searchInput").addEventListener("keydown", e => { if (e.key === "Escape" && searchQuery) { e.stopPropagation(); searchQuery = ""; e.target.value = ""; renderList(); } });
+$("#searchClear").addEventListener("click", () => { searchQuery = ""; $("#searchInput").value = ""; renderList(); $("#searchInput").focus(); });
 const METRIC_BTNS = [["#m-cost", "cost"], ["#m-kwh", "kwh"], ["#m-dist", "dist"], ["#m-eff", "eff"]];
 METRIC_BTNS.forEach(([id, m]) => $(id).addEventListener("click", () => {
   metric = m; METRIC_BTNS.forEach(([bid, bm]) => $(bid).setAttribute("aria-pressed", String(bm === m))); renderChart();

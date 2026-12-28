@@ -272,6 +272,22 @@ try {
     const titleOk = document.querySelector("#logTitle").textContent.startsWith("Charge history");
     return dashActive && titleOk;`);
   ok(navAndTitle, "unknown hash highlights Dashboard and empty filtered history keeps Charge history title");
+  const searchCheck = await page.eval(`document.querySelector("#yearPick").value = "2026"; document.querySelector("#yearPick").dispatchEvent(new Event("change"));
+    document.querySelector('.chip[data-f="all"]').click(); await new Promise(r => setTimeout(r, 100));
+    const inp = document.querySelector("#searchInput");
+    const runQ = q => { inp.value = q; inp.dispatchEvent(new Event("input")); };
+    runQ("motorway"); await new Promise(r => setTimeout(r, 100));
+    const mRows = [...document.querySelectorAll("#list .row")];
+    const allOpen = [...document.querySelectorAll("#list details")].every(d => d.open);
+    const meta1 = document.querySelector("#searchMeta").textContent;
+    runQ("preconditioned"); await new Promise(r => setTimeout(r, 100));
+    const noteCount = document.querySelectorAll("#list .row").length;
+    runQ("no-such-charger-xyz"); await new Promise(r => setTimeout(r, 100));
+    const emptyMsg = document.querySelector("#list").textContent;
+    document.querySelector("#searchClear").click(); await new Promise(r => setTimeout(r, 100));
+    const cleared = !inp.value && document.querySelector("#searchMeta").hidden && document.querySelectorAll("#list .row").length > mRows.length;
+    return mRows.length > 0 && mRows.every(r => /motorway/i.test(r.textContent)) && allOpen && /match.*kWh/.test(meta1) && noteCount > 0 && /matching/.test(emptyMsg) && cleared;`);
+  ok(searchCheck, "Charge history search filters by location/notes, expands matching months, shows totals and clears cleanly");
   const missingOdoEff = await page.eval(`const st = { settings: { currency: "EUR", unit: "km", cars: [{ id: "ev", name: "EV" }], theme: "dark", accent: "teal", chartStyle: "bars" },
     charges: [
       { id: "c1", date: "2026-10-01", type: "home", car: "ev", kwh: 30, cost: 5, odo: 10000, createdAt: 1, updatedAt: 1 },
