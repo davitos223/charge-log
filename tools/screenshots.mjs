@@ -40,4 +40,4 @@ try {
     await page.screenshot(join(ROOT, "screenshots", name + ".png"));
     console.log("saved screenshots/" + name + ".png");
   }
-} finally { page.close(); server.close(); demo.cleanup(); }
+} finally { await page.close(); server.close(); demo.cleanup(); }

@@ -24,7 +24,7 @@ if (cfg) {
     const settingsDoc = () => F.doc(fs, "users", owner, "meta", "settings");
 
     window.Cloud = {
-      version: "20261121a",   // must match APP_VERSION in index.html
+      version: "20261228a",   // must match APP_VERSION in index.html
       signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
       signOut: () => A.signOut(auth),
       resetPassword: email => A.sendPasswordResetEmail(auth, email),
@@ -103,6 +103,7 @@ if (cfg) {
     // Which list does this login open? Read users/{uid}/meta/link; keep retrying while offline,
     // so a linked login never starts writing into an empty list of its own by mistake.
     const cacheKey = uid => "chargelog.owner." + uid;
+    const PERMANENT_ERRORS = new Set(["permission-denied", "unauthenticated", "invalid-argument"]);
     async function resolveOwner(uid) {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -111,6 +112,11 @@ if (cfg) {
           try { localStorage.setItem(cacheKey(uid), o); } catch {}
           return o;
         } catch (e) {
+          if (e && PERMANENT_ERRORS.has(e.code)) {
+            console.error("Charge Log: cannot look up the shared list", e);
+            emit("cloud-owner-error", { code: e.code, email: auth.currentUser?.email || "" });
+            return null;
+          }
           if (attempt === 0) console.warn("Charge Log: waiting to look up the shared list", e && e.code);
           await wait(Math.min(15000, 2000 * (attempt + 1)));
           if (auth.currentUser?.uid !== uid) return null;   // signed out meanwhile
@@ -121,12 +127,13 @@ if (cfg) {
     A.onAuthStateChanged(auth, async u => {
       const seq = ++authSeq;
       if (!u) { owner = null; emit("cloud-auth", null); return; }
-      const user = () => ({ uid: u.uid, email: u.email || "", shared: owner !== u.uid });
+      const user = verified => ({ uid: u.uid, email: u.email || "", shared: owner !== u.uid, verified });
       let cached = null; try { cached = localStorage.getItem(cacheKey(u.uid)); } catch {}
-      if (cached) { owner = cached; emit("cloud-auth", user()); }   // start straight away, check in the background
+      if (cached) { owner = cached; emit("cloud-auth", user(false)); }   // start straight away, check in the background
       const o = await resolveOwner(u.uid);
       if (seq !== authSeq || !o) return;
-      if (o !== owner) { owner = o; emit("cloud-auth", user()); }
+      if (o !== owner || !cached) { owner = o; emit("cloud-auth", user(true)); }
+      else { let hasLocal = false; try { hasLocal = !!localStorage.getItem("chargelog.v1"); } catch {} if (hasLocal) emit("cloud-auth", user(true)); }
     });
   } catch (e) {
     console.error("Charge Log sync failed to load", e);

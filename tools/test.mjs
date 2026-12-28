@@ -2,10 +2,10 @@
 //   node tools/test.mjs
 // Checks the figures against an independent calculation, adding/editing/deleting charges, the typo checks,
 // loading backups, saving settings, and the layout at phone, tablet and desktop widths.
-import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { demoData, buildDemo, serve, browser } from "./lib.mjs";
+import { DOCS, DEMO_NOW, demoData, buildDemo, serve, browser } from "./lib.mjs";
 
 let pass = 0, fail = 0;
 const ok = (cond, name, detail = "") => { if (cond) { pass++; console.log("  ✓ " + name); } else { fail++; console.log("  ✗ " + name + (detail ? "  →  " + detail : "")); } };
@@ -16,7 +16,7 @@ const near = (a, b, d) => Math.abs(a - r(b, d)) < 0.5 * 10 ** -d + 1e-9;
 
 /* ---------- independent calculation (deliberately written separately from the app) ---------- */
 const pad = n => String(n).padStart(2, "0");
-const now = new Date(), THIS_MONTH = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+const THIS_MONTH = DEMO_NOW.slice(0, 7);
 const prevMonth = k => { const [y, m] = k.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`; };
 function expected(charges, settings, year = "2026") {
   const sum = (l, f) => l.reduce((a, c) => a + f(c), 0), cost = c => c.cost ?? 0;
@@ -52,6 +52,11 @@ const URL0 = server.url;
 try {
   /* ---------- figures ---------- */
   section("Figures match an independent calculation");
+  {
+    const idx = readFileSync(join(DOCS, "index.html"), "utf8"), cld = readFileSync(join(DOCS, "cloud.js"), "utf8");
+    const vers = [idx.match(/const APP_VERSION = "([^"]+)"/)?.[1], idx.match(/config\.js\?v=([^"]+)/)?.[1], idx.match(/cloud\.js\?v=([^"]+)/)?.[1], cld.match(/version:\s*"([^"]+)"/)?.[1]];
+    ok(vers.every(v => v && v === vers[0]), `app and script versions match (${vers[0]})`, vers.join(" / "));
+  }
   await page.viewport(1440, 900);
   await page.goto(URL0 + "?seed");
   let s = await page.eval(READ), e = expected(s.data.charges, s.data.settings);
@@ -106,7 +111,7 @@ try {
   s = await page.eval(READ); e2 = expected(s.data.charges, s.data.settings);
   const edited = s.data.charges.find(c => c.id === old.id);
   ok(edited && r(edited.kwh, 3) === r(old.kwh + 10, 3) && edited.createdAt === old.createdAt && edited.by === old.by && edited.cost === old.cost, "editing an old charge keeps its id, cost, author and creation time");
-  ok(near(num(s.year[1]), beforeEdit.yKwh + 10, 0) && near(num(s.year[4]), e2.yEff, 1) && num(s.year[4]) !== r(beforeEdit.yEff, 1) || r(e2.yEff, 1) === r(beforeEdit.yEff, 1),
+  ok(near(num(s.year[1]), beforeEdit.yKwh + 10, 0) && near(num(s.year[4]), e2.yEff, 1) && (num(s.year[4]) !== r(beforeEdit.yEff, 1) || r(e2.yEff, 1) === r(beforeEdit.yEff, 1)),
     "year energy (+10 kWh) and efficiency follow the edit", `${s.year[1]} ${s.year[4]}, expected ${r(beforeEdit.yKwh + 10, 0)} and ${r(e2.yEff, 1)}`);
 
   await page.eval(`document.querySelector('#list .row[data-id="${added.id}"]').click(); await new Promise(r => setTimeout(r, 100));
@@ -129,26 +134,53 @@ try {
   let t1 = await typo(suvOdo - 5000, 40); ok(!t1.saved && /lower/.test(t1.msg) && t1.btn === "Save anyway", "odometer lower than before is stopped", t1.msg);
   t1 = await typo(suvOdo + 9000, 40); ok(!t1.saved && /since the last charge/.test(t1.msg), "odometer jump over 2,500 km is stopped", t1.msg);
   t1 = await typo(suvOdo + 200, 140); ok(!t1.saved && /full battery/.test(t1.msg), "more than 100 kWh is stopped", t1.msg);
-  const fut = new Date(Date.now() + 3 * 864e5); t1 = await typo(suvOdo + 200, 40, `${fut.getFullYear()}-${pad(fut.getMonth() + 1)}-${pad(fut.getDate())}`);
+  const fut = new Date(Date.parse(DEMO_NOW) + 3 * 864e5).toISOString().slice(0, 10); t1 = await typo(suvOdo + 200, 40, fut);
   ok(!t1.saved && /future/.test(t1.msg), "a future date is stopped", t1.msg);
+  t1 = await typo(`${suvOdo + 200}.5`, 40); ok(!t1.saved && /whole number/.test(t1.msg) && t1.btn !== "Save anyway", "decimal odometer is rejected instead of multiplied", t1.msg);
+  t1 = await typo("-100", 40); ok(!t1.saved && /whole number/.test(t1.msg), "negative odometer is rejected", t1.msg);
+  const sameDayOk = await page.eval(`const st = JSON.parse(localStorage.getItem("chargelog.v1"));
+    const a = { id: "sd1", date: "2026-11-21", type: "fast", car: "suv", kwh: 20, cost: 12, odo: ${suvOdo + 100}, location: "AM", createdAt: 1000, updatedAt: 1000 };
+    const b = { id: "sd2", date: "2026-11-21", type: "fast", car: "suv", kwh: 20, cost: 12, odo: ${suvOdo + 300}, location: "PM", createdAt: 2000, updatedAt: 2000 };
+    st.charges.push(a, b); localStorage.setItem("chargelog.v1", JSON.stringify(st));
+    dispatchEvent(new StorageEvent("storage", { key: "chargelog.v1" }));
+    location.hash = "charges"; await new Promise(r => setTimeout(r, 150));
+    document.querySelector('#list .row[data-id="sd1"]').click(); await new Promise(r => setTimeout(r, 100));
+    document.querySelector("#f-notes").value = "edited";
+    document.querySelector("#chargeForm").requestSubmit(); await new Promise(r => setTimeout(r, 150));
+    return document.querySelector("#chargeScrim").hidden && document.querySelector("#formErr").hidden;`);
+  ok(sameDayOk, "editing the earlier of two same-day charges does not trigger a false odometer warning");
 
   /* ---------- backups ---------- */
   section("Backups");
   const backup = join(files, "backup.json"), extra = join(files, "backup-plus-two.json");
   const d0 = demoData();
   writeFileSync(backup, JSON.stringify({ app: "charge-log", version: 1, settings: d0.settings, charges: d0.charges }));
-  writeFileSync(extra, JSON.stringify({ app: "charge-log", version: 1, settings: d0.settings, charges: [...d0.charges,
-    { id: "extra1", date: "2026-11-02", type: "home", car: "hatch", kwh: 10, cost: 1.7, odo: null }, { id: "extra2", date: "2026-11-03", type: "home", car: "suv", kwh: 12, cost: 2.04, odo: null }] }));
+  writeFileSync(extra, JSON.stringify({ app: "charge-log", version: 1, settings: { ...d0.settings, chartStyle: "cumulative" }, charges: [...d0.charges,
+    { id: "extra1", date: "2026-11-02", type: "home", car: "hatch", kwh: 10, cost: 1.7, odo: null }, { id: "extra2", date: "2026-11-03", type: "home", car: "", kwh: 12, cost: 2.04, odo: null }] }));
   const load = async f => { await page.eval(`document.querySelector("#settingsBtn").click();`); await page.setFiles("#importFile", [f]); await page.sleep(400);
-    await page.eval(`const root=document.querySelector('#restoreHost').shadowRoot;
+    const reviewInfo = await page.eval(`const root=document.querySelector('#restoreHost').shadowRoot;
       const go=root.getElementById('go');if(!go)throw Error(root.textContent.slice(-300));
-      if(!go.disabled){go.click();root.getElementById('confirm').click();}`);
+      const text=root.getElementById('app').innerText;
+      if(!go.disabled){go.click();root.getElementById('confirm').click();}
+      return text;`);
     await page.sleep(350);
-    return page.eval(`document.querySelector('#restoreHost').shadowRoot.getElementById('exit').click();return { n: JSON.parse(localStorage.getItem("chargelog.v1")).charges.length, toast: document.querySelector("#toast").textContent };`); };
+    return page.eval(`const root=document.querySelector('#restoreHost').shadowRoot;
+      const pre=[...root.querySelectorAll('#app pre')].map(p=>p.textContent);
+      root.getElementById('exit').click();
+      return { n: JSON.parse(localStorage.getItem("chargelog.v1")).charges.length, toast: document.querySelector("#toast").textContent, pre };`).then(res => ({ ...res, review: reviewInfo })); };
   await page.goto(URL0 + "?seed");
   let b1 = await load(backup); ok(b1.n === d0.charges.length, "loading a backup of the same charges adds nothing", `${b1.n} charges, "${b1.toast}"`);
   b1 = await load(backup); ok(b1.n === d0.charges.length, "loading it a second time still adds nothing", `${b1.n}`);
   b1 = await load(extra); ok(b1.n === d0.charges.length + 2 && /2 new/.test(b1.toast), "a backup with two new charges adds exactly two", `${b1.n}, "${b1.toast}"`);
+  ok(/chartStyle → cumulative/.test(b1.review), "backup review accepts modern chart styles (cumulative)", b1.review.slice(0, 200));
+  ok(b1.pre.length > 0 && b1.pre[0].includes("\n") && !b1.pre[0].includes("\\n"), "restore summary uses real newlines instead of literal \\n", b1.pre[0]);
+  const emptyCarSnap = await page.eval(`localStorage.setItem("chargelog.recovery.v1.local", "{bad json");
+    document.querySelector("#settingsBtn").click(); document.querySelector("#recoveryBtn").click(); await new Promise(r => setTimeout(r, 150));
+    const root = document.querySelector("#restoreHost").shadowRoot;
+    const msg = root.getElementById("meta").textContent, err = root.getElementById("error").textContent;
+    root.getElementById("exit").click(); localStorage.removeItem("chargelog.recovery.v1.local");
+    return /No recovery snapshot/.test(msg) && !err;`);
+  ok(emptyCarSnap, "corrupted recovery snapshot does not crash Recovery snapshot view");
 
   /* ---------- settings ---------- */
   section("Settings");
@@ -226,6 +258,31 @@ try {
   await page.eval(`document.querySelector("#settingsBtn").click(); document.querySelector('[value="cocoa"]').click(); document.querySelector("#setForm").requestSubmit();`);
   await page.goto(URL0);
   ok(await page.eval(`return document.documentElement.dataset.palette === "cocoa"`), "saved device palette survives reload");
+  const themePreview = await page.eval(`const before = localStorage.getItem("chargelog.look");
+    document.querySelector("#settingsBtn").click(); document.querySelector("#th-light").click();
+    const during = localStorage.getItem("chargelog.look");
+    document.querySelector("#setScrim [data-close]").click();
+    return before === during;`);
+  ok(themePreview, "unsaved theme preview does not overwrite localStorage");
+  const navAndTitle = await page.eval(`location.hash = "unknown-view"; await new Promise(r => setTimeout(r, 100));
+    const dashActive = document.querySelector('.side-nav a[href="#dashboard"]').getAttribute("aria-current") === "location";
+    location.hash = "charges"; await new Promise(r => setTimeout(r, 100));
+    document.querySelector("#yearPick").value = "2025"; document.querySelector("#yearPick").dispatchEvent(new Event("change"));
+    document.querySelector('.chip[data-f="work"]').click(); await new Promise(r => setTimeout(r, 100));
+    const titleOk = document.querySelector("#logTitle").textContent.startsWith("Charge history");
+    return dashActive && titleOk;`);
+  ok(navAndTitle, "unknown hash highlights Dashboard and empty filtered history keeps Charge history title");
+  const missingOdoEff = await page.eval(`const st = { settings: { currency: "EUR", unit: "km", cars: [{ id: "ev", name: "EV" }], theme: "dark", accent: "teal", chartStyle: "bars" },
+    charges: [
+      { id: "c1", date: "2026-10-01", type: "home", car: "ev", kwh: 30, cost: 5, odo: 10000, createdAt: 1, updatedAt: 1 },
+      { id: "c2", date: "2026-10-05", type: "public", car: "ev", kwh: 40, cost: 16, odo: null, createdAt: 2, updatedAt: 2 },
+      { id: "c3", date: "2026-10-10", type: "home", car: "ev", kwh: 40, cost: 7, odo: 10400, createdAt: 3, updatedAt: 3 }
+    ] };
+    localStorage.setItem("chargelog.v1", JSON.stringify(st)); localStorage.setItem("chargelog.year", "2026");
+    dispatchEvent(new StorageEvent("storage", { key: "chargelog.v1" }));
+    location.hash = "dashboard"; await new Promise(r => setTimeout(r, 150));
+    return document.querySelectorAll("#stats .tile .val")[3].innerText;`);
+  ok(near(num(missingOdoEff), 20.0, 1), "efficiency includes intermediate charges logged without an odometer (20.0 kWh/100 km)", missingOdoEff);
 
   /* ---------- layouts ---------- */
   section("Layouts: nothing cut off or overlapping");
@@ -272,13 +329,19 @@ try {
       sendCharges([],{fromCache:true}); const waiting=document.body.classList.contains("awaiting-list") && document.querySelector("#addBtn").hidden;
       sendCharges([],{fromCache:false}); return [waiting,!document.body.classList.contains("awaiting-list") && !document.querySelector("#addBtn").hidden];`);
     ok(states.every(Boolean), "initial empty cache waits for server confirmation before showing an empty account");
+    const ownerErr = await page.eval(`let signedOut = false; window.Cloud.signOut = () => { signedOut = true; };
+      dispatchEvent(new CustomEvent("cloud-owner-error", { detail: { code: "permission-denied" } }));
+      const btn = document.querySelector("#note button"); const txt = document.querySelector("#note").textContent;
+      if (btn) btn.click();
+      return document.querySelector("#syncTxt").textContent === "Sync stopped" && txt.includes("permission-denied") && signedOut;`);
+    ok(ownerErr, "permanent shared-list lookup error stops syncing and offers sign out");
   } finally { isolated.close(); }
   section("Errors");
   ok(page.errors.length === 0, "no JavaScript errors during the whole run", page.errors.slice(0, 3).join(" | "));
 } catch (err) {
   fail++; console.log("\n✗ The test run stopped: " + err.message);
 } finally {
-  page.close(); server.close(); demo.cleanup(); rmSync(files, { recursive: true, force: true });
+  await page.close(); server.close(); demo.cleanup(); rmSync(files, { recursive: true, force: true });
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

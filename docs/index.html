@@ -846,13 +846,13 @@ body.awaiting-list :is(.lifetime,.side-nav button,.widget-trigger) {display:none
 </div>
 
 <div class="toast" id="toast" role="status" hidden></div>
-<script src="config.js?v=20261121a"></script>
+<script src="config.js?v=20261228a"></script>
 
 <script>
 (() => {
 const $ = s => document.querySelector(s);
 const LOC = navigator.language || "en-GB";
-const APP_VERSION = "20261121a";   // keep in step with the ?v= on config.js and cloud.js
+const APP_VERSION = "20261228a";   // keep in step with the ?v= on config.js and cloud.js
 const DEFAULTS = { currency: "EUR", unit: "km", homePrice: null, homePrices: null, theme: "auto", accent: "teal", chartStyle: "bars" };
 // apply the last theme/colour straight away so the page doesn't flash before settings load
 // last theme/colour, so the page doesn't flash before settings load
@@ -920,7 +920,7 @@ const monthName = (key, opt = { month: "long", year: "numeric" }) => { const [y,
 const dayLabel = d => new Date(d + "T00:00:00").toLocaleDateString(LOC, { weekday: "short", day: "numeric", month: "short" });
 const todayISO = () => { const t = new Date(); t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); return t.toISOString().slice(0, 10); };
 function parseDec(v) { v = String(v).trim().replace(/\s/g, ""); if (!v) return null; if (v.includes(",") && !v.includes(".")) v = v.replace(",", "."); else v = v.replace(/,/g, ""); const n = Number(v); return isFinite(n) ? n : NaN; }
-function parseInt0(v) { v = String(v).replace(/[^\d]/g, ""); return v ? Number(v) : null; }
+function parseInt0(v) { v = String(v).trim().replace(/\s+/g, ""); if (!v) return null; if (/^[1-9]\d{0,2}(?:,\d{3})+$/.test(v) || /^[1-9]\d{0,2}(?:\.\d{3})+$/.test(v)) v = v.replace(/[,.]/g, ""); if (!/^\d+$/.test(v)) return NaN; const n = Number(v); return isFinite(n) ? n : NaN; }
 const distU = () => settings.unit === "mi" ? "mi" : "km";
 
 /* ---------- derived ---------- */
@@ -950,20 +950,34 @@ function byCar(list) { const g = {}; for (const c of list) (g[carOf(c) || "_"] |
 const byOdo = list => list.filter(c => isNum(c.odo)).sort((a, b) => a.odo - b.odo || (a.date || "").localeCompare(b.date || ""));
 
 function sorted(list = vc()) { return [...list].sort((a, b) => (b.date || "").localeCompare(a.date || "") || (b.odo ?? 0) - (a.odo ?? 0) || (b.createdAt ?? 0) - (a.createdAt ?? 0)); }
-function distSince() {
-  const m = {};
-  for (const grp of byCar(charges)) { const w = byOdo(grp); for (let i = 1; i < w.length; i++) m[w[i].id] = w[i].odo - w[i - 1].odo; }
-  return m;
+function odoLegs(list = charges) {
+  const since = {}, effKwh = {}, effCost = {};
+  for (const grp of byCar(list)) {
+    const w = byOdo(grp);
+    if (w.length < 2) continue;
+    const extraKwh = w.map(() => 0), extraCost = w.map(() => 0);
+    for (const c of grp) {
+      if (isNum(c.odo) || !c.date) continue;
+      const j = w.findIndex((x, i) => i > 0 && c.date <= (x.date || "") && (c.date > (w[0].date || "") || (c.date === (w[0].date || "") && (c.createdAt ?? 0) > (w[0].createdAt ?? 0))));
+      if (j > 0) { extraKwh[j] += c.kwh || 0; extraCost[j] += costOf(c) || 0; }
+    }
+    let pendKwh = 0, pendCost = 0;
+    for (let i = 1; i < w.length; i++) {
+      pendKwh += (w[i].kwh || 0) + extraKwh[i];
+      pendCost += (costOf(w[i]) || 0) + extraCost[i];
+      const d = w[i].odo - w[i - 1].odo;
+      since[w[i].id] = d;
+      if (d > 0) { effKwh[w[i].id] = pendKwh; effCost[w[i].id] = pendCost; pendKwh = 0; pendCost = 0; }
+    }
+  }
+  return { since, effKwh, effCost };
 }
+function distSince() { return odoLegs().since; }
 // Energy charged replaces what was used since the previous charge, so efficiency = kWh (after the first charge) / distance, per car.
 function efficiency(list) {
+  const { since, effKwh, effCost } = odoLegs(list);
   let kwh = 0, cost = 0, dist = 0;
-  for (const grp of byCar(list)) {
-    const w = byOdo(grp); if (w.length < 2) continue;
-    const d = w[w.length - 1].odo - w[0].odo; if (d <= 0) continue;
-    for (let i = 1; i < w.length; i++) { kwh += w[i].kwh || 0; cost += costOf(w[i]) || 0; }
-    dist += d;
-  }
+  for (const c of list) if (since[c.id] > 0) { dist += since[c.id]; kwh += effKwh[c.id] || 0; cost += effCost[c.id] || 0; }
   return dist > 0 && kwh > 0 ? { kwh, dist, cost } : null;
 }
 function mergeCars(a, b) { const out = [...(Array.isArray(a) ? a : [])]; for (const c of Array.isArray(b) ? b : []) if (c && c.id && !out.some(x => x.id === c.id)) out.push(c); return out; }
@@ -1028,7 +1042,7 @@ function syncNav() {
   document.body.dataset.view = view;
   document.querySelector(".brand h1").textContent = {dashboard:"Overview",claims:"Work claims",charges:"Charge history"}[view];
   document.querySelectorAll(".side-nav a").forEach(a => {
-    if (a.hash === (location.hash || "#dashboard")) a.setAttribute("aria-current","location");
+    if (a.hash === "#" + view) a.setAttribute("aria-current","location");
     else a.removeAttribute("aria-current");
   });
 }
@@ -1049,9 +1063,8 @@ function renderYearPick() {
   $("#logTitle").textContent = `Charges in ${yearSel}`;
 }
 function renderYearSum() {
-  const list = vc().filter(inYear); const s = sums(list); const ds = distSince();
-  // every charge after a car's first one counts, even with an unchanged odometer: its energy still went into later driving
-  let dist = 0, kwhD = 0; for (const c of list) if (isNum(ds[c.id]) && ds[c.id] >= 0) { dist += ds[c.id]; kwhD += c.kwh || 0; }
+  const list = vc().filter(inYear); const s = sums(list); const { since: ds, effKwh } = odoLegs();
+  let dist = 0, kwhD = 0; for (const c of list) if (ds[c.id] > 0) { dist += ds[c.id]; kwhD += effKwh[c.id] || 0; }
   const effTxt = dist > 0 && kwhD > 0 ? (settings.unit === "mi" ? `${nf(dist / kwhD, 2)}<small>mi/kWh</small>` : `${nf(kwhD / dist * 100, 1)}<small>kWh/100 km</small>`) : "–";
   $("#yearSum").innerHTML = !loaded ? "" : `
     <div><span>Spent in ${yearSel}</span><b>${money(s.cost)}</b></div>
@@ -1138,16 +1151,12 @@ function effSeries(months) {
   const groups = byCarGroups ? cars().map((c, i) => ({ key: c.id, label: c.name, cls: "s" + (i % 3) }))
     : [{ key: "all", label: "Efficiency", cls: "s0" }];
   for (const g of groups) { g.num = months.map(() => 0); g.den = months.map(() => 0); }
-  for (const grp of byCar(vc())) {
-    const w = byOdo(grp); let pend = 0;
-    for (let j = 1; j < w.length; j++) {
-      pend += w[j].kwh || 0;
-      const d = w[j].odo - w[j - 1].odo; if (d <= 0) continue;
-      const i = idx[ym(w[j].date || "")];
-      const g = groups.find(x => x.key === (byCarGroups ? carOf(w[j]) : "all"));
-      if (i !== undefined && g) { g.num[i] += pend; g.den[i] += d; }
-      pend = 0;
-    }
+  const { since: ds, effKwh } = odoLegs();
+  for (const c of vc()) {
+    const d = ds[c.id]; if (!(d > 0)) continue;
+    const i = idx[ym(c.date || "")];
+    const g = groups.find(x => x.key === (byCarGroups ? carOf(c) : "all"));
+    if (i !== undefined && g) { g.num[i] += effKwh[c.id] || 0; g.den[i] += d; }
   }
   for (const g of groups) g.v = months.map((_, i) => effOf(g.num[i], g.den[i]));
   return groups;
@@ -1348,8 +1357,13 @@ function claimClick(e) {
   const b = e.target.closest("button[data-claim]"); if (!b || !db) return;
   const k = b.dataset.claim, on = b.getAttribute("aria-pressed") === "true";
   const val = on ? null : Number(b.dataset.amt);
+  const prevRaw = rawSettings.claimed, prevSet = settings.claimed;
+  rawSettings = { ...rawSettings, claimed: { ...(rawSettings.claimed || {}), [k]: val } };
   settings = { ...settings, claimed: { ...(settings.claimed || {}), [k]: val } }; renderClaims();   // show it straight away
-  run(() => mergeSettings({ claimed: { [k]: val } }), "That didn't save");
+  run(() => mergeSettings({ claimed: { [k]: val } }), "That didn't save").catch(() => {
+    rawSettings = { ...rawSettings, claimed: prevRaw }; settings = { ...settings, claimed: prevSet };
+    renderClaims(); if (!$("#monthScrim").hidden) renderMonth();
+  });
   if (!$("#monthScrim").hidden) renderMonth();
   toast(on ? `${monthName(k)} marked as not claimed` : `${monthName(k)} marked as claimed`);
 }
@@ -1358,8 +1372,8 @@ $("#claimList").addEventListener("click", claimClick);
 /* ---------- chart hover card (mouse) ---------- */
 let chartState = null, tipIdx = -1;
 function monthStats(k, list = vc()) {
-  const L = list.filter(c => ym(c.date || "") === k); const ds = distSince();
-  let dist = 0, kwhD = 0; for (const c of L) if (isNum(ds[c.id]) && ds[c.id] >= 0) { dist += ds[c.id]; kwhD += c.kwh || 0; }
+  const L = list.filter(c => ym(c.date || "") === k); const { since: ds, effKwh } = odoLegs();
+  let dist = 0, kwhD = 0; for (const c of L) if (ds[c.id] > 0) { dist += ds[c.id]; kwhD += effKwh[c.id] || 0; }
   return { ...sums(L), dist, eff: effOf(kwhD, dist), list: L };
 }
 function showTip(i) {
@@ -1523,14 +1537,15 @@ function battHTML(s0, s1) {
 }
 
 function rowHTML(c, dist, ro) {
-  const T = TYPES[c.type] || TYPES.public; const cost = costOf(c);
+  const typeKey = Object.hasOwn(TYPES, c.type) ? c.type : "public";
+  const T = TYPES[typeKey]; const cost = costOf(c);
   const ppk = isNum(cost) && c.kwh > 0 ? cost / c.kwh : null;
   const tariff = c.type === "home" ? homePriceOn(c.date) : null;
   const showBoth = isNum(tariff) && savedCost(c) !== null && ppk != null && Math.round(savedCost(c) * 100) !== Math.round(c.kwh * tariff * 100);
   const who = c.by && Object.keys(settings.people || {}).length > 1 ? personName(c.by) : "";
   const meta = [multiCar() && carSel === "all" ? carName(carOf(c)) : null, isNum(c.odo) ? `${nf(c.odo)} ${distU()}` : null, isNum(dist) && dist > 0 ? `+${nf(dist)} ${distU()}` : null, who ? "added by " + who : null].filter(Boolean).map(esc).join(" · ");
   return `<button type="button" class="row${ro ? " ro" : ""}" data-id="${esc(c.id)}"${ro ? ' tabindex="-1"' : ""}>
-    <span class="ico t-${c.type}">${T.icon}</span>
+    <span class="ico t-${typeKey}">${T.icon}</span>
     <span class="main">
       <span class="r1"><b>${esc(c.location || T.label)}</b><span class="date">${c.date ? dayLabel(c.date) : ""}</span></span>
       ${battHTML(c.socStart, c.socEnd)}
@@ -1555,15 +1570,14 @@ function renderList() {
     return;
   }
   const ds = distSince(); const rows = sorted().filter(c => inYear(c) && (filter === "all" || c.type === filter));
-  $("#logTitle").textContent = "Recent charges · " + yearSel;
+  const showHistory = document.body.dataset.view === "charges";
+  $("#logTitle").textContent = (showHistory ? "Charge history · " : "Recent charges · ") + yearSel;
   if (!rows.length) { box.innerHTML = `<div class="empty"><p>No ${filter === "all" ? "" : esc(TYPES[filter].label.toLowerCase()) + " "}charges in ${yearSel}${multiCar() && carSel !== "all" ? " for the " + esc(carName(carSel)) : ""}.</p></div>`; return; }
   const scope = JSON.stringify([yearSel, carSel, filter]);
   const sameScope = scope === historyScope;
   historyScope = scope;
   const previous = [...box.querySelectorAll("details")];
   const openMonths = new Set(previous.filter(d => d.open).map(d => d.dataset.month));
-  const showHistory = document.body.dataset.view === "charges";
-  $("#logTitle").textContent = showHistory ? "Charge history · " + yearSel : "Recent charges · " + yearSel;
   const row = c => rowHTML(c, ds[c.id], !canWrite);
   if (showHistory) {
     const groups = new Map();
@@ -1702,6 +1716,7 @@ $("#chargeForm").addEventListener("submit", async e => {
   if (!isNum(kwh) || kwh <= 0) return err("Enter the energy added in kWh, for example 34.2.");
   if (formType() === "home" && $("#overrideCost").checked && isNum(homePriceOn(date)) && cost === null) return err("Enter the total you paid, or untick Enter a different total to use the home rate.");
   if (Number.isNaN(cost) || (isNum(cost) && cost < 0)) return err("The cost should be a number, for example 8.55.");
+  if (Number.isNaN(odo) || (isNum(odo) && odo < 0)) return err("The odometer should be a whole number, for example 32410.");
   const type = formType();
   const data = { date, type, car: formCar(), kwh: Math.round(kwh * 1000) / 1000, cost: isNum(cost) ? Math.round(cost * 100) / 100 : null,
     by: editingId ? ((charges.find(x => x.id === editingId) || {}).by ?? null) : (me || null),
@@ -1718,11 +1733,12 @@ $("#chargeForm").addEventListener("submit", async e => {
   const warns = [], others = charges.filter(x => carOf(x) === data.car && x.id !== editingId && isNum(x.odo) && x.date);
   if (date > todayISO()) warns.push(`The date is in the future (${dayLabel(date)}).`);
   if (isNum(odo)) {
-    const before = others.filter(x => x.date <= date).sort((a, b) => b.odo - a.odo)[0];
+    const before = others.filter(x => editingId ? x.date < date : x.date <= date).sort((a, b) => b.odo - a.odo)[0];
     const after = others.filter(x => x.date > date).sort((a, b) => a.odo - b.odo)[0];
+    const prev = others.filter(x => x.date < date || (x.date === date && x.odo <= odo)).sort((a, b) => b.odo - a.odo)[0];
     if (before && odo < before.odo) warns.push(`The odometer is lower than on ${dayLabel(before.date)} (${nf(before.odo)} ${distU()}).`);
     else if (after && odo > after.odo) warns.push(`The odometer is higher than on ${dayLabel(after.date)} (${nf(after.odo)} ${distU()}), which is later.`);
-    else if (before && odo - before.odo > 2500) warns.push(`That's ${nf(odo - before.odo)} ${distU()} since the last charge.`);
+    else if (prev && odo - prev.odo > 2500) warns.push(`That's ${nf(odo - prev.odo)} ${distU()} since the last charge.`);
   }
   if (kwh > 100) warns.push(`${nf(kwh, 1)} kWh is more than a full battery.`);
   const sig = JSON.stringify([data.date, data.car, data.odo, data.kwh]);
@@ -1782,13 +1798,13 @@ const appearanceFromForm = () => ({
 // Theme, colour and chart style preview straight away; closing Settings without saving puts them back.
 $("#setForm").addEventListener("change", e => {
   if (e.target.name === "palette") document.documentElement.dataset.palette = e.target.value;
-  if (["theme", "accent", "chartStyle"].includes(e.target.name)) { const a = appearanceFromForm(); previewStyle = a.chartStyle; applyAppearance(a); renderChart(); }
+  if (["theme", "accent", "chartStyle"].includes(e.target.name)) { const a = appearanceFromForm(); previewStyle = a.chartStyle; applyAppearance(a, false); renderChart(); }
 });
-function applyAppearance(a = settings) {
+function applyAppearance(a = settings, persist = true) {
   const r = document.documentElement;
   if (a.theme === "light" || a.theme === "dark") r.dataset.theme = a.theme; else delete r.dataset.theme;
   if (a.accent && a.accent !== "teal") r.dataset.accent = a.accent; else delete r.dataset.accent;
-  try { localStorage.setItem(LOOK_KEY, JSON.stringify({ theme: a.theme, accent: a.accent })); } catch {}
+  if (persist) try { localStorage.setItem(LOOK_KEY, JSON.stringify({ theme: a.theme, accent: a.accent })); } catch {}
 }
 function readCars() {
   const out = [];
@@ -1944,7 +1960,7 @@ if(obj(c)){
   if(Object.keys(c).some(k=>!['id','type','date','cost','kwh','odo','createdAt','updatedAt','location','notes','car','by','socStart','socEnd','unitPrice'].includes(k)))return 'Unsupported charge fields';
   if(['notes','location','by','car'].some(k=>c[k]!=null&&typeof c[k]!=='string'))return 'Invalid text field';
   if(['socStart','socEnd'].some(k=>c[k]!=null&&(!num(c[k])||c[k]>100)))return 'Invalid battery percentage';
-  if([c.id,c.car,c.by].some(x=>x!=null&&(typeof x!=='string'||Object.hasOwn(Object.prototype,x)||!/^[a-zA-Z0-9_.-]{1,200}$/.test(x))))return 'Invalid identifier';
+  if([c.id,c.car===''?null:c.car,c.by===''?null:c.by].some(x=>x!=null&&(typeof x!=='string'||Object.hasOwn(Object.prototype,x)||!/^[a-zA-Z0-9_.-]{1,200}$/.test(x))))return 'Invalid identifier';
   if(c.kwh>100000||c.cost>1e9||c.odo>1e10||c.unitPrice>1e6)return 'Value out of range';
 }
 if(!obj(c)||typeof c.id!=='string'||!c.id.trim()||c.id.includes('/')||['__proto__','constructor','prototype','.','..'].includes(c.id))return 'Invalid ID';
@@ -1966,7 +1982,7 @@ for(let c of src.charges)counts.set(c?.id,(counts.get(c?.id)||0)+1);
 const result=src.charges.map((c,i)=>{let reason=validate(c,counts,cars),old=have.get(c?.id),kind=reason?5:!old?0:key(old)===key(c)?2:!stamp(old.updatedAt)||!stamp(c.updatedAt)||old.updatedAt===c.updatedAt?4:c.updatedAt>old.updatedAt?1:3;return {i,c,old,kind,reason,vehicle:cars.get(c?.car)}});
 let prefs={};
 if(['blue','teal','green','graphite','rose'].includes(s.accent))prefs.accent=s.accent;
-if(['bars','line','area'].includes(s.chartStyle))prefs.chartStyle=s.chartStyle;
+if(STYLES.includes(s.chartStyle))prefs.chartStyle=s.chartStyle;
 if(num(s.homePrice)&&s.homePrice<10000)prefs.homePrice=s.homePrice;
 if(Array.isArray(s.homePrices)&&s.homePrices.every(x=>obj(x)&&typeof x.from==='string'&&(!x.from||/^\d{4}-(0[1-9]|1[012])(-\d\d)?$/.test(x.from))&&num(x.price)&&x.price<10000))prefs.homePrices=s.homePrices.map(({from,price})=>({from,price}));if(['auto','light','dark'].includes(s.theme))prefs.theme=s.theme;if(['km','mi'].includes(s.unit))prefs.unit=s.unit;if(['EUR','USD','GBP','CHF','NOK','SEK','PLN','CZK','DKK','CAD','AUD'].includes(s.currency)&&typeof s.currency==='string')prefs.currency=s.currency;
 const claims=obj(s.claimed)&&Object.entries(s.claimed).every(([k,v])=>/^\d{4}-(0[1-9]|1[012])$/.test(k)&&(v===null||num(v)))?s.claimed:null;
@@ -2001,8 +2017,8 @@ function review(k){const items=rows.filter(r=>k<0?[3,4].includes(r.kind):r.kind=
 function draw(){modal(k<0?'Review conflicts':labels[k],(k===2?'<p>All '+items.length+' records match. Nothing will be replaced.</p>':'')+items.slice(pos,pos+40).map(chargeRow).join('')||'No conflicts.', '<footer><button id=prev>Previous</button><button id=next>Next</button><button class="primary push" data-closemodal>Done</button></footer>');$('prev').disabled=!pos;$('next').disabled=pos+40>=items.length;$('prev').onclick=()=>{pos-=40;draw()};$('next').onclick=()=>{pos+=40;draw()}}draw()}
 function normal(state){return {...state,charges:[...state.charges].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}}
 function matches(a,b){return equal(normal(a),normal(b))}
-function snapshot(){return JSON.parse(localStorage.getItem(snapshotKey)||'null')}
-function setBusy(v){busy=v;$('exit').disabled=v;$('snapshot').disabled=v||!localStorage.getItem(snapshotKey);$('undo').disabled=v||!undoState}
+function snapshot(){try{const s=JSON.parse(localStorage.getItem(snapshotKey)||'null');return obj(s)&&Array.isArray(s.charges)?s:null}catch{return null}}
+function setBusy(v){busy=v;$('exit').disabled=v;$('snapshot').disabled=v||!snapshot();$('undo').disabled=v||!undoState}
 let undoState=null;
 $('snapshot').onclick=()=>{
   session.check();const snap=snapshot();if(!snap)return;
@@ -2072,7 +2088,7 @@ async function runRestore(list,reverse){
   let added=list.filter(r=>!r.old).length;
   let message=reverse?'Restore undone':added+' new · '+(list.length-added)+' updated · '+(rows.length-list.length)+' skipped';
   $('app').innerHTML='<div class=card><h2 class=good>'+(reverse?'Undo verified':'Restore verified')+'</h2><p>'+message+'</p>'+
-   (reverse?'':[['Applied',list],['Skipped',rows.filter(r=>!selected(r))]].map(([l,a])=>'<details><summary>'+l+' ('+a.length+')</summary><pre>'+a.map(r=>esc(r.c?.id||'Row '+(r.i+1))+' · '+(r.reason||labels[r.kind])).join('\\n')+'</pre></details>').join(''))+'</div>';
+   (reverse?'':[['Applied',list],['Skipped',rows.filter(r=>!selected(r))]].map(([l,a])=>'<details><summary>'+l+' ('+a.length+')</summary><pre>'+a.map(r=>esc(r.c?.id||'Row '+(r.i+1))+' · '+(r.reason||labels[r.kind])).join('\n')+'</pre></details>').join(''))+'</div>';
   $('meta').textContent=expected.charges.length+' charges now saved';toast(message);
  }catch(err){
    undoState=null;
@@ -2090,7 +2106,7 @@ analyse(JSON.parse(raw),file.name);
  }
 }
 /* ---------- modes: on this device only, or synced through a Firebase account ---------- */
-let unsub = null, cloudTimer = null, registered = false;
+let unsub = null, cloudTimer = null, registered = false, migrating = false;
 const localSync = () => { if (db !== Store) return; const s = Store.read(); charges = s.charges; rawSettings = s.settings; settings = { ...DEFAULTS, ...s.settings }; loaded = true; applyUnits(); renderAll(); };
 
 function useLocal() {
@@ -2112,6 +2128,7 @@ function onAuth(user) {
   if (unsub) { unsub(); unsub = null; }
   if (!user) {
     db = null; canWrite = false; charges = []; loaded = false; setSync(null); me = null; myEmail = "";
+    document.body.classList.remove("awaiting-list"); note("");
     $("#acctBox").hidden = true; applyWrite(); renderAll();
     $("#gate").hidden = false; return;
   }
@@ -2122,13 +2139,14 @@ function onAuth(user) {
   $("#acctBox").hidden = false; $("#acctEmail").textContent = "Signed in as " + user.email + (user.shared ? " · shared charge list" : "");
   $("#backupHint").textContent = "Charges sync to your account on every device. A backup file now and then is still a good idea.";
   applyWrite(); renderAll();
-  // Charges logged on this device before sync was set up move into the account once.
+  // Charges logged on this device before sync was set up move into the account once (only after owner is verified).
   const local = Store.read();
-  if (local.charges.length) {
+  if (user.verified !== false && !migrating && local.charges.length) {
+    migrating = true;
     window.Cloud.merge(local.charges, local.settings).then(n => {
       try { localStorage.setItem(Store.KEY + ".moved", localStorage.getItem(Store.KEY)); localStorage.removeItem(Store.KEY); } catch {}
       toast(`Moved ${n} charge${n === 1 ? "" : "s"} from this device into your account`);
-    }, () => toast("This device's charges couldn't be moved yet. They're still saved here."));
+    }, () => toast("This device's charges couldn't be moved yet. They're still saved here.")).finally(() => { migrating = false; });
   }
   unsub = window.Cloud.subscribe(
     (list, meta) => {
@@ -2175,7 +2193,6 @@ $("#signOutBtn").addEventListener("click", () => { closeSheet("#setScrim"); wind
 function boot() {
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
 
-  addEventListener("storage", e => { if (e.key === Store.KEY) localSync(); });
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   addEventListener("storage", e => { if (e.key === Store.KEY) localSync(); });
   if (window.CHARGE_LOG_FIREBASE === null) { useLocal(); return; }
@@ -2184,11 +2201,20 @@ function boot() {
   addEventListener("cloud-auth", e => onAuth(e.detail));
   const fallback = () => { if (db) return; if (window.Cloud) { note("Still connecting to your charge list…"); return; } note("Couldn’t connect to your saved charge list. Check your connection and reopen Charge Log. You can leave your backup as it is."); setSync("error"); };
   addEventListener("cloud-failed", fallback);
+  addEventListener("cloud-owner-error", e => {
+    clearTimeout(cloudTimer); setSync("error");
+    const code = e.detail && e.detail.code ? " (" + e.detail.code + ")" : "";
+    const n = $("#note");
+    n.textContent = "Couldn’t open your charge list" + code + ". Sign out and try again with the right account. ";
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn ghost"; b.textContent = "Sign out";
+    b.onclick = () => window.Cloud && window.Cloud.signOut();
+    n.append(b); n.hidden = false;
+  });
   cloudTimer = setTimeout(fallback, 15000);
 }
 boot();
 })();
 </script>
-<script type="module" src="cloud.js?v=restore-v2"></script>
+<script type="module" src="cloud.js?v=20261228a"></script>
 </body>
 </html>

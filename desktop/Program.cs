@@ -56,6 +56,14 @@ sealed class MainForm : Form
             Close();
             return;
         }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Charge Log couldn't start the embedded browser.\n\n" + ex.Message,
+                "Charge Log", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+            return;
+        }
 
         var core = web.CoreWebView2;
         core.Settings.AreDevToolsEnabled = false;
@@ -83,8 +91,9 @@ sealed class MainForm : Form
 
     static void OpenExternal(string url)
     {
-        if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)) return;
+        try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); } catch { }
     }
 
     void RestoreBounds_()
@@ -93,7 +102,8 @@ sealed class MainForm : Form
         {
             var p = File.ReadAllText(BoundsFile).Split(',').Select(int.Parse).ToArray();
             var r = new Rectangle(p[0], p[1], p[2], p[3]);
-            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r)))
+            var titleBar = new Rectangle(r.X + 40, r.Y, Math.Max(80, r.Width - 80), 40);
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(titleBar)))
             { StartPosition = FormStartPosition.Manual; Bounds = r; if (p.Length > 4 && p[4] == 1) WindowState = FormWindowState.Maximized; }
         }
         catch { }

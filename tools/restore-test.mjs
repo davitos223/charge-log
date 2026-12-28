@@ -22,4 +22,4 @@ await run("const v=JSON.parse(get());if(v.charges[0].cost===88||v.charges[1].cos
 await run("el('exit').click()");if(stage!=='stale'&&await run('return get()')!==original)throw Error(stage);console.log(stage,'OK')
 }
 if(p.errors.length)throw Error(p.errors.join(';'));
-}finally{p.close();srv.close();d.cleanup();rmSync(dir,{recursive:true,force:true})}
+}finally{await p.close();srv.close();d.cleanup();rmSync(dir,{recursive:true,force:true})}

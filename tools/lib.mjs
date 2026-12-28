@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOCS = join(ROOT, "docs");
+export const DEMO_NOW = "2026-11-21T12:00:00Z";   // pinned right after demoData()'s last charge (2026-11-20)
 
 /* ---------- demo data (same every run) ---------- */
 export function demoData() {
@@ -58,7 +59,12 @@ export function buildDemo() {
   cpSync(join(DOCS, "manifest.webmanifest"), join(dir, "manifest.webmanifest"));
   writeFileSync(join(dir, "config.js"), "window.CHARGE_LOG_FIREBASE = null;\n");
   writeFileSync(join(dir, "cloud.js"), "// demo: no sync\n");
-  const seed = `<script>(() => { const q = new URLSearchParams(location.search); if (!q.has("seed")) return;
+  const seed = `<script>(() => {
+  // Keep "today" pinned to the end of demoData() so tests and screenshots work in any year.
+  const Real = Date, base = Real.parse(${JSON.stringify(DEMO_NOW)}), t0 = Real.now(), now = () => base + (Real.now() - t0);
+  function FakeDate(...a) { return !new.target ? new Real(now()).toString() : a.length ? new Real(...a) : new Real(now()); }
+  FakeDate.prototype = Real.prototype; Object.setPrototypeOf(FakeDate, Real); FakeDate.now = now; window.Date = FakeDate;
+  const q = new URLSearchParams(location.search); if (!q.has("seed")) return;
   const data = ${JSON.stringify(demoData())};
   for (const k of ["theme", "accent"]) if (q.get(k)) data.settings[k] = q.get(k);
   if (q.get("style")) data.settings.chartStyle = q.get("style");
@@ -98,8 +104,17 @@ export async function browser() {
   const profile = mkdtempSync(join(tmpdir(), "chargelog-browser-")), port = 9300 + Math.floor(Math.random() * 500);
   const proc = spawn(exe, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--lang=en-GB",
     `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
+  const cleanup = async () => {
+    const exited = new Promise(r => proc.once("exit", r));
+    try { proc.kill(); } catch {}
+    await Promise.race([exited, sleep(1500)]);
+    for (let i = 0; i < 6; i++) {
+      try { rmSync(profile, { recursive: true, force: true }); break; } catch { await sleep(200); }
+    }
+  };
   let target;
   for (let i = 0; i < 60 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === "page"); } catch {} if (!target) await sleep(250); }
+  if (!target) { await cleanup(); throw new Error("Browser failed to open remote debugging port."); }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise(r => ws.addEventListener("open", r, { once: true }));
   let id = 0; const pending = new Map(), onLoad = [], errors = [];
@@ -125,7 +140,7 @@ export async function browser() {
     async screenshot(file) { const r = await send("Page.captureScreenshot", { format: "png" }); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, Buffer.from(r.data, "base64")); },
     async setFiles(selector, files) { const { root } = await send("DOM.getDocument"); const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector }); await send("DOM.setFileInputFiles", { nodeId, files }); },
     sleep,
-    close() { try { ws.close(); } catch {} proc.kill(); setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch {} }, 1500); },
+    async close() { try { ws.close(); } catch {} await cleanup(); },
   };
   return page;
 }
